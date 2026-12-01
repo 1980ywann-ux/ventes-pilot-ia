@@ -1,0 +1,41 @@
+name: Mettre à jour la base en ligne
+
+# Applique à la base Supabase en ligne les migrations de supabase/migrations
+# qui n'y sont pas encore. Lancement manuel uniquement : onglet « Actions »,
+# « Mettre à jour la base en ligne », bouton « Run workflow ».
+# Secret requis : SUPABASE_DB_URL (chaîne « Session pooler » du projet Supabase).
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: base-en-ligne
+  cancel-in-progress: false
+
+jobs:
+  migrations:
+    name: Appliquer les migrations
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier que le secret est présent
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Le secret SUPABASE_DB_URL manque. Voir docs/mise-en-ligne.md, étape 3."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Migrations qui vont être appliquées
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npx supabase db push --db-url "$SUPABASE_DB_URL" --dry-run --yes
+      - name: Appliquer
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: npx supabase db push --db-url "$SUPABASE_DB_URL" --yes

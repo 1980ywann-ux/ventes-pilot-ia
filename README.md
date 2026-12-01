@@ -122,16 +122,16 @@ npm test            # isolation en base (PostgreSQL sur localhost:5432, voir DAT
 npm run test:e2e    # bout en bout (Supabase local et npm run dev lancés)
 ```
 
-## Mettre en ligne (Supabase hébergé, UE)
+## Mettre en ligne
 
-1. Créer un projet Supabase dans une **région UE**, par exemple Francfort (`eu-central-1`) ou Paris (`eu-west-3`), conformément à H16.
-2. Appliquer le schéma : `npx supabase link --project-ref <ref>` puis `npx supabase db push`.
-3. Dans le tableau de bord Supabase, rubrique Authentication :
-   - **URL Configuration** : Site URL = l'adresse de l'application ; Redirect URLs = `https://<votre-domaine>/**`.
-   - Confirmation d'e-mail activée.
-   - Mot de passe : 10 caractères minimum, avec minuscules, majuscules et chiffres.
-   - SMTP : configurer un fournisseur d'e-mails hébergé dans l'UE. Le service d'envoi par défaut de Supabase est limité et réservé aux essais.
-4. Déployer l'application Next.js chez un hébergeur UE, avec `NEXT_PUBLIC_SUPABASE_URL` et `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+Guide pas à pas, pour débutant : [docs/mise-en-ligne.md](docs/mise-en-ligne.md).
+
+En résumé :
+
+- **Supabase** hébergé en région UE (Paris). Le schéma est appliqué par le workflow manuel « Mettre à jour la base en ligne » (`.github/workflows/base-en-ligne.yml`), avec le secret GitHub `SUPABASE_DB_URL` (chaîne « Session pooler »).
+- **Railway** (région EU West) fait tourner `next start`, configuré par `railway.json`. Un serveur Node classique plutôt qu'une plateforme « serverless » : dépôts de 20 Mo, lecture de 200 000 lignes (environ 0,5 Go de mémoire en pointe), intégration qui peut durer plusieurs minutes.
+- Variables de l'application : `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SITE_URL` (adresse publique, utilisée pour les liens de confirmation : derrière le relais de l'hébergeur, le serveur ne voit pas l'adresse publique), et facultativement `ANTHROPIC_API_KEY`.
+- Authentication : Site URL et Redirect URLs, confirmation d'e-mail, mots de passe de 10 caractères avec minuscules, majuscules et chiffres, SMTP UE (Brevo), modèle d'e-mail `supabase/templates/confirmation.html`.
 
 ## Structure
 
