@@ -59,3 +59,14 @@ export async function retirerMembre(formulaire: FormData) {
     .eq("organisation_id", orgId).eq("utilisateur_id", String(formulaire.get("utilisateur_id") ?? ""));
   terminer(page, error);
 }
+
+/** Active ou désactive le commentaire IA pour l'entreprise (administrateurs, vérifié par la RLS). */
+export async function changerIa(formulaire: FormData) {
+  const { orgId, page } = champs(formulaire);
+  const supabase = await clientSupabase();
+  const { data, error } = await supabase.from("organisations")
+    .update({ ia_activee: formulaire.get("ia_activee") === "oui" }).eq("id", orgId).select("id");
+  if (error || !data?.length) redirect(`${page}?erreur=refuse`);
+  revalidatePath(`/e/${orgId}`, "layout");
+  redirect(page);
+}

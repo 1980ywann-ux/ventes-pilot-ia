@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import { Chargement } from "@/components/chargement";
 import { Alerte, Bouton, Carte, Champ, Liste } from "@/components/ui";
+import { iaConfiguree } from "@/lib/ia/commentaire";
 import { message } from "@/lib/messages";
 import { contexteOrganisation, type Role } from "@/lib/organisation";
-import { annulerInvitation, changerRole, inviter, retirerMembre } from "./actions";
+import { annulerInvitation, changerIa, changerRole, inviter, retirerMembre } from "./actions";
 
 const LIBELLE_ROLE: Record<Role, string> = { admin: "Administrateur", lecteur: "Lecteur" };
 
@@ -21,6 +22,7 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/equipe">)
     : { data: [] };
   const emailDe = new Map((profils ?? []).map((p) => [p.id as string, (p.nom as string | null) || (p.email as string)]));
 
+  const { data: orgIa } = await supabase.from("organisations").select("ia_activee").eq("id", org.id).maybeSingle();
   const { data: invitations } = admin
     ? await supabase.from("invitations").select("id, email, role")
         .eq("organisation_id", org.id).is("acceptee_le", null).order("cree_le")
@@ -101,6 +103,25 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/equipe">)
               </ul>
             </Carte>
           )}
+
+          <Carte titre="Commentaire généré par IA">
+            <p className="text-sm">
+              {orgIa?.ia_activee ? "Activé." : "Désactivé."} Une fois activé, le tableau de bord peut demander à une IA (Claude,
+              d&apos;Anthropic) un court commentaire des indicateurs. Seuls les indicateurs déjà calculés lui sont envoyés (totaux,
+              évolution mensuelle, activités les plus vendues, qualité des données), jamais les lignes de vente. L&apos;IA ne calcule
+              aucun chiffre ; tout nombre de son commentaire absent des indicateurs est signalé.
+            </p>
+            {!iaConfiguree() && (
+              <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                Le serveur n&apos;a pas encore de clé d&apos;accès à l&apos;IA (variable ANTHROPIC_API_KEY) : l&apos;option restera sans effet d&apos;ici là.
+              </p>
+            )}
+            <form action={changerIa} className="mt-3">
+              <input type="hidden" name="organisation_id" value={org.id} />
+              <input type="hidden" name="ia_activee" value={orgIa?.ia_activee ? "non" : "oui"} />
+              <Bouton type="submit" variante="secondaire">{orgIa?.ia_activee ? "Désactiver le commentaire IA" : "Activer le commentaire IA"}</Bouton>
+            </form>
+          </Carte>
         </>
       )}
     </>

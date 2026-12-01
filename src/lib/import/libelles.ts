@@ -18,6 +18,8 @@ export const LIBELLE_SEPARATEUR: Record<Separateur, string> = {
 export const LIBELLE_STATUT = {
   televerse: "À vérifier",
   parametres_valides: "Lecture validée",
+  colonnes_associees: "Colonnes associées",
+  integre: "Intégré",
 } as const;
 
 export function texteAvertissement(a: Avertissement): string {

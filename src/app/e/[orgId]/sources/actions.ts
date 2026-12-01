@@ -17,16 +17,18 @@ export async function ajouterSource(formulaire: FormData) {
   const type = String(formulaire.get("type") ?? "");
   const base = String(formulaire.get("base_montant") ?? "");
   const priorite = Number(formulaire.get("priorite"));
+  const tva = Number(String(formulaire.get("taux_tva") ?? "20").replace(",", "."));
   const page = `/e/${orgId}/sources`;
 
   if (!nom || nom.length > 80 || !TYPES.includes(type) || !BASES.includes(base)
-      || !Number.isInteger(priorite) || priorite < 1 || priorite > 1000) {
+      || !Number.isInteger(priorite) || priorite < 1 || priorite > 1000
+      || !Number.isFinite(tva) || tva < 0 || tva > 30) {
     redirect(`${page}?erreur=source_invalide`);
   }
 
   const supabase = await clientSupabase();
   const { error } = await supabase.from("sources").insert({
-    organisation_id: orgId, nom, type, base_montant: base, priorite,
+    organisation_id: orgId, nom, type, base_montant: base, priorite, taux_tva: Math.round(tva * 100) / 100,
   });
   const code = codeErreur(error);
   if (code) redirect(`${page}?erreur=${code === "doublon" ? "source_doublon" : code}`);

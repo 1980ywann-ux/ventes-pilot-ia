@@ -15,7 +15,7 @@ async function EnTete({ params }: { params: Promise<{ orgId: string }> }) {
   ];
 
   return (
-      <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <header className="sans-impression border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <Link href="/entreprises" className="text-xs text-zinc-600 hover:underline dark:text-zinc-400">
