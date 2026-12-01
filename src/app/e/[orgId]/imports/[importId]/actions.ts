@@ -7,6 +7,7 @@ import { ErreurImport } from "@/lib/import/erreurs";
 import { ESPACE_FICHIERS, telechargerFichier } from "@/lib/import/serveur";
 import { ENCODAGES, SEPARATEURS, type Encodage, type Separateur } from "@/lib/import/texte";
 import { clientSupabase } from "@/lib/supabase/serveur";
+import { annulerIntegration } from "@/lib/ventes/serveur";
 
 function champs(formulaire: FormData) {
   const orgId = String(formulaire.get("organisation_id") ?? "");
@@ -19,7 +20,7 @@ export async function validerParametres(formulaire: FormData) {
   const { orgId, importId, page } = champs(formulaire);
   const supabase = await clientSupabase();
   const { data: imp } = await supabase
-    .from("imports").select("nom_fichier, chemin_stockage").eq("id", importId).eq("organisation_id", orgId).maybeSingle();
+    .from("imports").select("nom_fichier, chemin_stockage, statut").eq("id", importId).eq("organisation_id", orgId).maybeSingle();
   if (!imp) redirect(`/e/${orgId}/imports`);
 
   const encodage = String(formulaire.get("encodage") ?? "");
@@ -52,8 +53,11 @@ export async function validerParametres(formulaire: FormData) {
     statut: "parametres_valides",
   }).eq("id", importId).eq("organisation_id", orgId);
   if (error) redirect(`${page}?erreur=refuse`);
-  revalidatePath(page);
-  redirect(`${page}?info=parametres_valides`);
+  // Les lignes intégrées avec les anciens paramètres ne comptent plus.
+  const annulee = imp.statut === "colonnes_associees" || imp.statut === "integre";
+  if (annulee) await annulerIntegration(supabase, orgId, importId);
+  revalidatePath(`/e/${orgId}`, "layout");
+  redirect(`${page}?info=${annulee ? "integration_annulee" : "parametres_valides"}`);
 }
 
 export async function supprimerImport(formulaire: FormData) {
@@ -63,6 +67,8 @@ export async function supprimerImport(formulaire: FormData) {
     .from("imports").delete().eq("id", importId).eq("organisation_id", orgId).select("chemin_stockage").maybeSingle();
   if (error || !supprime) redirect(`${page}?erreur=refuse`);
   await supabase.storage.from(ESPACE_FICHIERS).remove([supprime.chemin_stockage]);
-  revalidatePath(`/e/${orgId}/imports`);
+  // Ses lignes sont parties avec lui : une vente qu'il masquait comme doublon redevient comptée.
+  await supabase.rpc("fusionner_ventes", { org: orgId });
+  revalidatePath(`/e/${orgId}`, "layout");
   redirect(`/e/${orgId}/imports?info=import_supprime`);
 }

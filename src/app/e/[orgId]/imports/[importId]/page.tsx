@@ -12,6 +12,8 @@ import { telechargerFichier } from "@/lib/import/serveur";
 import { ENCODAGES, SEPARATEURS, type Encodage, type Separateur } from "@/lib/import/texte";
 import { message } from "@/lib/messages";
 import { contexteOrganisation } from "@/lib/organisation";
+import { LIBELLE_ANOMALIE, texteDate, texteEuros } from "@/lib/ventes/libelles";
+import type { Resume } from "@/lib/ventes/normalisation";
 import { supprimerImport, validerParametres } from "./actions";
 
 type Import = {
@@ -26,8 +28,14 @@ type Import = {
   feuille: string | null;
   statut: keyof typeof LIBELLE_STATUT;
   importe_le: string;
+  source_id: string;
+  periode_debut: string | null;
+  periode_fin: string | null;
+  resume: Resume | null;
   sources: { nom: string; base_montant: string } | null;
 };
+
+type Chevauchement = { id: string; nom_fichier: string; periode_debut: string; periode_fin: string };
 
 const FORMAT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unique = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
@@ -40,7 +48,7 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/imports/[
 
   const { data } = await supabase
     .from("imports")
-    .select("id, nom_fichier, taille_octets, empreinte_sha256, format, chemin_stockage, encodage, separateur, feuille, statut, importe_le, sources(nom, base_montant)")
+    .select("id, nom_fichier, taille_octets, empreinte_sha256, format, chemin_stockage, encodage, separateur, feuille, statut, importe_le, source_id, periode_debut, periode_fin, resume, sources(nom, base_montant)")
     .eq("id", importId).eq("organisation_id", org.id).maybeSingle();
   if (!data) notFound();
   const imp = data as unknown as Import;
@@ -54,6 +62,27 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/imports/[
     separateur: SEPARATEURS.includes(sep as Separateur) ? (sep as Separateur) : imp.separateur ?? undefined,
     feuille: unique(recherche.feuille) ?? imp.feuille ?? undefined,
   };
+
+  // Rapport d'intégration : doublons retirés par la fusion, imports de la même source qui se chevauchent (H18).
+  let potentiels = 0;
+  let autreSource = 0;
+  let chevauchements: Chevauchement[] = [];
+  if (imp.statut === "integre" && imp.periode_debut && imp.periode_fin) {
+    const compter = (type: string) => supabase.from("lignes_ventes").select("id", { count: "exact", head: true })
+      .eq("import_id", imp.id).eq("organisation_id", org.id).eq("doublon_type", type);
+    const [{ count: p }, { count: a }, { data: autres }] = await Promise.all([
+      compter("potentiel"),
+      compter("autre_source"),
+      supabase.from("imports").select("id, nom_fichier, periode_debut, periode_fin")
+        .eq("organisation_id", org.id).eq("source_id", imp.source_id).eq("statut", "integre").neq("id", imp.id)
+        .lte("periode_debut", imp.periode_fin).gte("periode_fin", imp.periode_debut),
+    ]);
+    potentiels = p ?? 0;
+    autreSource = a ?? 0;
+    chevauchements = (autres ?? []) as Chevauchement[];
+  }
+  const pageColonnes = `/e/${org.id}/imports/${imp.id}/colonnes`;
+  const lien = "rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900";
 
   const octets = await telechargerFichier(supabase, imp.chemin_stockage);
   let apercu: Apercu | null = null;
@@ -83,6 +112,64 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/imports/[
       <Alerte texte={message(unique(recherche.erreur))} />
       <Alerte texte={message(unique(recherche.info))} ton="info" />
       <Alerte texte={erreurLecture ? message(erreurLecture) : null} />
+
+      {(imp.statut === "parametres_valides" || imp.statut === "colonnes_associees") && (
+        <Carte titre="Étape suivante">
+          <p className="mb-3 text-sm">Indiquez quelle colonne contient la date, le montant, l&apos;activité… Les lignes seront ensuite contrôlées et intégrées.</p>
+          <Link href={pageColonnes} className={lien}>Associer les colonnes</Link>
+        </Carte>
+      )}
+
+      {imp.statut === "integre" && imp.resume && (
+        <Carte titre="Contrôle qualité">
+          <p className="text-sm">
+            {imp.resume.lignes.toLocaleString("fr-FR")} lignes : <strong>{imp.resume.valides.toLocaleString("fr-FR")} valides</strong>,{" "}
+            {imp.resume.averties.toLocaleString("fr-FR")} à vérifier (comptées), {imp.resume.rejetees.toLocaleString("fr-FR")} rejetées (non comptées)
+.
+          </p>
+          {potentiels > 0 && (
+            <p className="mt-2 text-sm">
+              <strong>{potentiels.toLocaleString("fr-FR")} doublon{potentiels > 1 ? "s" : ""} potentiel{potentiels > 1 ? "s" : ""}</strong> : ligne
+              {potentiels > 1 ? "s" : ""} identique{potentiels > 1 ? "s" : ""} à une ligne déjà présente pour cette source.{" "}
+              <Link href={`/e/${org.id}/imports/${imp.id}/lignes?filtre=doublon`} className="underline">Voir et décider</Link>
+            </p>
+          )}
+          {autreSource > 0 && (
+            <p className="mt-2 text-sm">
+              {autreSource.toLocaleString("fr-FR")} vente{autreSource > 1 ? "s" : ""} déjà présente{autreSource > 1 ? "s" : ""} dans une source plus fiable :
+              comptée{autreSource > 1 ? "s" : ""} une seule fois.{" "}
+              <Link href={`/e/${org.id}/imports/${imp.id}/lignes?filtre=autre_source`} className="underline">Voir</Link>
+            </p>
+          )}
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Ventes du {texteDate(imp.periode_debut)} au {texteDate(imp.periode_fin)} · {texteEuros(imp.resume.montantTtc)} TTC avant fusion
+            {imp.resume.remboursements > 0 && ` · ${imp.resume.remboursements} remboursement${imp.resume.remboursements > 1 ? "s" : ""}`}
+          </p>
+          {Object.keys(imp.resume.anomalies).length > 0 && (
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
+              {Object.entries(imp.resume.anomalies).map(([code, n]) => (
+                <li key={code}>{LIBELLE_ANOMALIE[code as keyof typeof LIBELLE_ANOMALIE] ?? code} : {n}</li>
+              ))}
+            </ul>
+          )}
+          {chevauchements.length > 0 && (
+            <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+              Période qui chevauche {chevauchements.length > 1 ? "d'autres imports" : "un autre import"} de la même source :{" "}
+              {chevauchements.map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/e/${org.id}/imports/${c.id}`} className="underline">{c.nom_fichier}</Link> ({texteDate(c.periode_debut)} – {texteDate(c.periode_fin)})
+                </span>
+              ))}
+              . Les lignes identiques ne sont comptées qu&apos;une fois.
+            </div>
+          )}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link href={`/e/${org.id}/imports/${imp.id}/lignes`} className={lien}>Voir les lignes</Link>
+            {admin && <Link href={pageColonnes} className="rounded-md border border-zinc-300 px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">Modifier l&apos;association des colonnes</Link>}
+          </div>
+        </Carte>
+      )}
 
       {apercu && (
         <>
@@ -152,7 +239,9 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/imports/[
                 <input type="hidden" name="separateur" value={apercu.separateur ?? ""} />
                 <input type="hidden" name="feuille" value={apercu.feuille ?? ""} />
                 <Bouton type="submit">L&apos;aperçu est correct : valider ces paramètres</Bouton>
-                <span className="text-sm text-zinc-600 dark:text-zinc-400">Étape suivante : associer les colonnes.</span>
+                <span className="text-sm text-zinc-600 dark:text-zinc-400">
+                  {imp.statut === "integre" ? "Revalider les paramètres annule l'intégration des lignes." : "Étape suivante : associer les colonnes."}
+                </span>
               </form>
             </Carte>
           )}
@@ -165,7 +254,7 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/imports/[
           <form action={supprimerImport} className="mt-3 flex flex-col items-start gap-3">
             <input type="hidden" name="organisation_id" value={org.id} />
             <input type="hidden" name="import_id" value={imp.id} />
-            <p>Le fichier d&apos;origine et ses paramètres seront définitivement supprimés. L&apos;opération est inscrite au journal.</p>
+            <p>Le fichier d&apos;origine, ses paramètres et ses lignes seront définitivement supprimés : ses ventes ne compteront plus. L&apos;opération est inscrite au journal.</p>
             <Bouton type="submit" variante="danger">Confirmer la suppression</Bouton>
           </form>
         </details>

@@ -9,7 +9,7 @@ const LIBELLE_TYPE: Record<string, string> = {
   caisse: "Caisse", en_ligne: "Réservations en ligne", facture: "Factures", autre: "Autre",
 };
 
-type Source = { id: string; nom: string; type: string; base_montant: string; priorite: number };
+type Source = { id: string; nom: string; type: string; base_montant: string; priorite: number; taux_tva: number };
 
 async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/sources">) {
   const { orgId } = await params;
@@ -17,7 +17,7 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/sources">
   const { supabase, org, role } = await contexteOrganisation(orgId);
   const { data } = await supabase
     .from("sources")
-    .select("id, nom, type, base_montant, priorite")
+    .select("id, nom, type, base_montant, priorite, taux_tva")
     .eq("organisation_id", org.id)
     .order("priorite")
     .order("nom");
@@ -45,7 +45,8 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/sources">
                 <div>
                   <p className="font-medium">{s.nom}</p>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                    {LIBELLE_TYPE[s.type] ?? s.type} · montants {s.base_montant} · priorité {s.priorite}
+                    {LIBELLE_TYPE[s.type] ?? s.type} · montants {s.base_montant} · priorité {s.priorite} · TVA par défaut{" "}
+                    {Number(s.taux_tva).toLocaleString("fr-FR")} %
                   </p>
                 </div>
                 {admin && (
@@ -74,6 +75,10 @@ async function Contenu({ params, searchParams }: PageProps<"/e/[orgId]/sources">
               <option value="HT">HT</option>
             </Liste>
             <Champ libelle="Priorité (1 = la plus fiable)" name="priorite" type="number" min={1} max={1000} defaultValue={100} required />
+            <Champ libelle="Taux de TVA par défaut (%)" name="taux_tva" type="number" min={0} max={30} step="0.01" defaultValue={20} required />
+            <p className="self-end text-sm text-zinc-600 dark:text-zinc-400">
+              Sert à calculer le HT ou le TTC quand le fichier ne donne pas le taux de chaque ligne.
+            </p>
             <div className="sm:col-span-2">
               <Bouton type="submit">Ajouter</Bouton>
             </div>

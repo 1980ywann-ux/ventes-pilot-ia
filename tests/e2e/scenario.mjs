@@ -138,6 +138,117 @@ try {
   await A.page.getByText("Paramètres de lecture enregistrés").filter({ visible: true }).waitFor();
   ok("Paramètres de lecture validés");
 
+  // --- Association des colonnes, contrôle qualité, intégration
+  await A.page.getByRole("link", { name: "Associer les colonnes" }).click();
+  await A.page.getByRole("heading", { name: "Associer les colonnes" }).waitFor();
+  // Les listes sont repérées par leur nom de champ (leur libellé contient aussi le texte des options).
+  const champ = (nom) => A.page.locator(`select[name="${nom}"]`);
+  const choix = async (nom) => champ(nom).inputValue();
+  verifier(await choix("c_date") === "0" && await choix("c_montant") === "4"
+    && await choix("c_reference") === "1" && await choix("c_activite") === "2" && await choix("c_quantite") === "3",
+    "Colonnes proposées automatiquement : date, n°, activité, quantité, montant");
+  verifier(await choix("format_date") === "jj/mm/aaaa" && await choix("decimal") === ",",
+    "Formats détectés : jour/mois/année, virgule décimale");
+  await A.page.getByText("3 valides").filter({ visible: true }).waitFor();
+  ok("Aperçu du résultat : 3 lignes valides avant validation");
+  await A.page.screenshot({ path: `${SHOTS}8-association-colonnes.png`, fullPage: true });
+  await champ("c_montant").selectOption("");
+  await A.page.getByRole("button", { name: "Actualiser l'aperçu" }).click();
+  await A.page.getByText("« Montant de la ligne » doit être associé à une colonne.").filter({ visible: true }).waitFor();
+  ok("Association incomplète : le montant manquant est signalé");
+  await champ("c_montant").selectOption("4");
+  await A.page.getByRole("button", { name: "Valider et intégrer les lignes" }).click();
+  await A.page.getByText("Lignes intégrées et contrôlées").filter({ visible: true }).waitFor();
+  await A.page.getByText("Ventes du 05/01/2026 au 20/01/2026").filter({ visible: true }).waitFor();
+  ok("Lignes intégrées : contrôle qualité et période affichés sur l'import");
+
+  // Le tableau de bord distingue ventes brutes, remboursements et CA net.
+  await A.page.goto(urlA);
+  await A.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  const tableau = await A.page.locator("main").innerText();
+  verifier(/Chiffre d'affaires net TTC\s+27,00\s€/.test(tableau) && /Ventes brutes TTC\s+42,00\s€/.test(tableau)
+    && /Remboursements TTC\s+15,00\s€/.test(tableau), "Tableau de bord : 42 € brut, 15 € remboursés, 27 € net");
+  verifier(/Transactions\s+2\b/.test(tableau) && /Panier moyen TTC\s+21,00\s€/.test(tableau), "2 transactions, panier moyen 21 €");
+
+  // Deuxième source : une même réservation présente en caisse et en ligne.
+  await A.page.goto(`${urlA}/sources`);
+  await A.page.getByLabel("Nom").filter({ visible: true }).fill("Réservations en ligne");
+  await A.page.getByLabel("Type").selectOption("en_ligne");
+  await A.page.getByLabel("Priorité (1 = la plus fiable)").filter({ visible: true }).fill("2");
+  await A.page.getByRole("button", { name: "Ajouter" }).filter({ visible: true }).click();
+  await A.page.getByText("montants TTC · priorité 2").filter({ visible: true }).waitFor();
+  const resa = path.join(dossier, "reservations-janvier.csv");
+  writeFileSync(resa, "Référence réservation,Date prestation,Formule,Participants,Moyen de paiement,Total TTC\n"
+    + "T002,2026-01-06T10:00:00,Accrobranche – nuit,1,Carte,12.00\nW900,2026-01-07T14:00:00,Paddle été,3,Chèque-vacances,45.00\n");
+  await A.page.goto(`${urlA}/imports/nouveau`);
+  await A.page.getByLabel("Source du fichier").selectOption({ label: "Réservations en ligne (montants TTC)" });
+  await A.page.locator('input[type="file"]').setInputFiles(resa);
+  await A.page.getByRole("button", { name: "Déposer et prévisualiser" }).click();
+  await A.page.waitForURL(/\/imports\/[0-9a-f-]{36}$/);
+  await A.page.getByRole("button", { name: /valider ces paramètres/ }).click();
+  await A.page.getByRole("link", { name: "Associer les colonnes" }).click();
+  verifier(await choix("format_date") === "aaaa-mm-jj" && await choix("decimal") === "."
+    && await choix("c_moyen_paiement") === "4", "Structure différente : dates ISO, point décimal et moyen de paiement reconnus");
+  await A.page.getByRole("button", { name: "Valider et intégrer les lignes" }).click();
+  await A.page.getByText("1 vente déjà présente dans une source plus fiable").filter({ visible: true }).waitFor();
+  ok("Réservation T002 présente aussi en caisse : repérée, comptée une seule fois");
+  await A.page.goto(urlA);
+  await A.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+72,00\s€/.test(await A.page.locator("main").innerText()), "CA net 72 € = 27 + 45 (T002 non additionnée)");
+
+  // Export de caisse qui chevauche le premier : doublon potentiel signalé, compté, puis écarté par l'administratrice.
+  const caisseBis = path.join(dossier, "caisse-janvier-bis.csv");
+  writeFileSync(caisseBis, Buffer.from("Montant TTC;Date;N° transaction;Activité;Quantité\r\n-15,00;20/01/2026;R001;Paddle été;1\r\n8,00;25/01/2026;T003;Buvette;1\r\n"));
+  await deposer(caisseBis);
+  await A.page.waitForURL(/\/imports\/[0-9a-f-]{36}$/);
+  await A.page.getByRole("button", { name: /valider ces paramètres/ }).click();
+  await A.page.getByRole("link", { name: "Associer les colonnes" }).click();
+  await A.page.getByText("Association reprise du modèle mémorisé pour la source « Caisse »").filter({ visible: true }).waitFor();
+  verifier(await choix("c_montant") === "0" && await choix("c_date") === "1",
+    "Fichier suivant de la source, colonnes réordonnées : modèle mémorisé réappliqué");
+  await A.page.getByRole("button", { name: "Valider et intégrer les lignes" }).click();
+  await A.page.getByText("1 doublon potentiel").filter({ visible: true }).waitFor();
+  await A.page.getByText(/chevauche un autre import/).filter({ visible: true }).waitFor();
+  ok("Chevauchement de période et doublon potentiel signalés");
+  await A.page.goto(urlA);
+  await A.page.getByText(/1 doublon potentiel/).filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+65,00\s€/.test(await A.page.locator("main").innerText()),
+    "Doublon potentiel jamais écarté automatiquement : compté (72 + 8 − 15 = 65 €) et signalé");
+  await A.page.goto(`${urlA}/imports`);
+  await A.page.getByText("caisse-janvier-bis.csv").click();
+  await A.page.getByRole("link", { name: "Voir et décider" }).click();
+  await A.page.screenshot({ path: `${SHOTS}10-doublons.png`, fullPage: true });
+  await A.page.getByRole("button", { name: /Écarter les 1 doublons potentiels/ }).click();
+  await A.page.getByText("Doublon écarté des indicateurs").filter({ visible: true }).waitFor();
+  await A.page.goto(urlA);
+  await A.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+80,00\s€/.test(await A.page.locator("main").innerText()), "Après décision : doublon écarté, CA net 80 €");
+  await A.page.screenshot({ path: `${SHOTS}9-tableau-de-bord.png`, fullPage: true });
+
+  // Filtres, rapport et export.
+  await champ("activite").selectOption("Paddle été");
+  await A.page.getByRole("button", { name: "Appliquer" }).click();
+  await A.page.waitForURL(/activite=/);
+  await A.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+60,00\s€/.test(await A.page.locator("main").innerText()), "Filtre par activité : Paddle été 60 € net (30 + 45 − 15)");
+  await champ("activite").selectOption("");
+  await champ("source").selectOption({ label: "Réservations en ligne" });
+  await A.page.getByRole("button", { name: "Appliquer" }).click();
+  await A.page.waitForURL(/source=/);
+  await A.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+45,00\s€/.test(await A.page.locator("main").innerText()), "Filtre par source : réservations 45 €");
+  await A.page.goto(`${urlA}/rapport?periode=tout`);
+  await A.page.getByText("Rapport de ventes · Base de loisirs Fictive A").waitFor();
+  await A.page.getByText(/chiffre d'affaires net de 80,00\s€ TTC/).waitFor();
+  await A.page.screenshot({ path: `${SHOTS}11-rapport.png`, fullPage: true });
+  ok("Rapport synthétique imprimable");
+  const exportCsv = await A.page.request.get(`${urlA}/export?periode=tout`);
+  const contenuCsv = await exportCsv.text();
+  verifier(exportCsv.status() === 200 && contenuCsv.includes("CA net TTC;80") && contenuCsv.includes("Paddle été"), "Export CSV du rapport");
+  await A.page.goto(`${urlA}/equipe`);
+  await A.page.getByText("Commentaire généré par IA").waitFor();
+  verifier((await A.page.getByRole("button", { name: "Activer le commentaire IA" }).count()) === 1, "Commentaire IA désactivé par défaut, activable par l'administratrice");
+
   await deposer(csv);
   await A.page.getByText("Ce fichier a déjà été importé").filter({ visible: true }).waitFor();
   verifier(A.page.url().startsWith(urlImport), "Même fichier redéposé : détecté, renvoi vers l'import existant");
@@ -162,7 +273,7 @@ try {
   verifier(A.page.url() !== urlXlsx, "Fichier supprimé puis redéposé : accepté comme nouvel import");
 
   await A.page.goto(`${urlA}/imports`);
-  await A.page.getByText("Lecture validée").filter({ visible: true }).waitFor();
+  await A.page.getByText("Intégré").first().waitFor();
   await A.page.screenshot({ path: `${SHOTS}7-liste-imports.png`, fullPage: true });
   ok("Liste des imports : 2 fichiers, statuts affichés");
   await A.page.screenshot({ path: `${SHOTS}2-sources.png`, fullPage: true });
@@ -189,6 +300,13 @@ try {
   await R.page.getByText("Accrobranche – nuit").filter({ visible: true }).waitFor();
   verifier((await R.page.getByRole("button", { name: /valider|Supprimer/ }).filter({ visible: true }).count()) === 0,
     "Arthur voit l'aperçu d'un import, sans pouvoir le valider ni le supprimer");
+  await R.page.goto(urlA);
+  await R.page.getByText("Chiffre d'affaires net TTC").filter({ visible: true }).waitFor();
+  verifier(/Chiffre d'affaires net TTC\s+80,00\s€/.test(await R.page.locator("main").innerText()), "Arthur (lecteur, mobile) consulte le tableau de bord");
+  await R.page.screenshot({ path: `${SHOTS}12-tableau-de-bord-mobile.png`, fullPage: true });
+  await R.page.goto(`${urlImport}/lignes?filtre=tous`);
+  await R.page.getByText("Lignes du fichier").waitFor();
+  verifier((await R.page.getByRole("button", { name: /Écarter|Recompter/ }).count()) === 0, "Arthur voit les lignes sans pouvoir décider des doublons");
   await R.page.goto(`${urlA}/imports/nouveau`);
   await R.page.getByText(/could not be found|introuvable/i).filter({ visible: true }).waitFor();
   ok("Arthur n'a pas accès au dépôt de fichier");
@@ -200,7 +318,8 @@ try {
   await B.page.getByRole("button", { name: "Créer" }).filter({ visible: true }).click();
   await B.page.waitForURL(/\/e\/[0-9a-f-]{36}$/);
   verifier(!(await B.page.getByText("Base de loisirs Fictive A").filter({ visible: true }).count()), "Béa ne voit pas A dans son espace");
-  for (const chemin of ["", "/sources", "/equipe", "/imports", `/imports/${urlImport.split("/").pop()}`]) {
+  for (const chemin of ["", "/sources", "/equipe", "/imports", "/rapport?periode=tout", `/imports/${urlImport.split("/").pop()}`,
+    `/imports/${urlImport.split("/").pop()}/lignes`, `/imports/${urlImport.split("/").pop()}/colonnes`]) {
     await B.page.goto(`${urlA}${chemin}`);
     await B.page.getByText(/could not be found|introuvable/i).filter({ visible: true }).waitFor();
     verifier(!(await B.page.getByText("Caisse").filter({ visible: true }).count()) && !(await B.page.getByText(alice).filter({ visible: true }).count()),
@@ -222,13 +341,19 @@ try {
     ...opts,
     headers: { apikey: CLE, Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json", Prefer: "return=representation", ...(opts.headers ?? {}) },
   });
-  for (const t of ["organisations", "sources", "adhesions", "profils", "invitations", "journal_audit", "imports"]) {
+  for (const t of ["organisations", "sources", "adhesions", "profils", "invitations", "journal_audit", "imports", "lignes_ventes", "modeles_colonnes"]) {
     const r = await (await api(`${t}?select=*`)).json();
     const fuite = JSON.stringify(r).includes(orgA) || JSON.stringify(r).includes(alice);
     verifier(!fuite, `API directe, table ${t} : rien de A`);
   }
   const ins = await api("sources", { method: "POST", body: JSON.stringify({ organisation_id: orgA, nom: "Pirate", base_montant: "HT" }) });
   verifier(ins.status === 403, `API directe : insertion dans A refusée (HTTP ${ins.status})`);
+  const rpc = await (await api("rpc/indicateurs_ventes", { method: "POST", body: JSON.stringify({ org: orgA, debut: "2026-01-01", fin: "2026-12-31" }) })).json();
+  verifier(Number(rpc?.totaux?.nb_lignes ?? 0) === 0 && Number(rpc?.totaux?.ca_net_ttc ?? 0) === 0, "API directe : indicateurs de A vides pour Béa");
+  const fusion = await api("rpc/fusionner_ventes", { method: "POST", body: JSON.stringify({ org: orgA }) });
+  verifier(fusion.status >= 400, `API directe : Béa ne peut pas relancer la fusion de A (HTTP ${fusion.status})`);
+  const exportB = await B.page.request.get(`${urlA}/export?periode=tout`);
+  verifier(exportB.status() === 404, "Export CSV de A refusé à Béa (introuvable)");
   const anon = await fetch(`${SUPABASE}/rest/v1/organisations?select=*`, { headers: { apikey: CLE } });
   verifier(anon.status === 401 || anon.status === 403, `API sans connexion refusée (HTTP ${anon.status})`);
 

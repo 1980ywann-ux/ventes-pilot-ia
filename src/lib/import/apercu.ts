@@ -27,7 +27,7 @@ export type Apercu = {
   avertissements: Avertissement[];
 };
 
-function analyserTableau(brut: string[][]): Pick<Apercu, "entetes" | "lignes" | "nombreLignes" | "avertissements"> {
+function analyserTableau(brut: string[][], limite: number = LIMITES.apercu): Pick<Apercu, "entetes" | "lignes" | "nombreLignes" | "avertissements"> {
   if (brut.length < 2) throw new ErreurImport("aucune_donnee");
   const donnees = brut.slice(1);
   if (donnees.length > LIMITES.lignes) throw new ErreurImport("trop_de_lignes");
@@ -54,18 +54,25 @@ function analyserTableau(brut: string[][]): Pick<Apercu, "entetes" | "lignes" | 
   const irregulieres = donnees.filter((l) => l.length !== brut[0].length).length;
   if (irregulieres) avertissements.push({ code: "colonnes_irregulieres", lignes: irregulieres });
 
-  const lignes = donnees.slice(0, LIMITES.apercu).map((l) => Array.from({ length: largeur }, (_, i) => l[i] ?? ""));
+  const lignes = donnees.slice(0, limite).map((l) => Array.from({ length: largeur }, (_, i) => l[i] ?? ""));
   return { entetes, lignes, nombreLignes: donnees.length, avertissements };
 }
 
-export async function construireApercu(nom: string, octets: Uint8Array, options: OptionsLecture = {}): Promise<Apercu> {
+/**
+ * Lit le fichier avec les paramètres donnés. Par défaut seules les premières
+ * lignes sont gardées (aperçu) ; `toutes` les garde toutes (normalisation).
+ */
+export async function construireApercu(
+  nom: string, octets: Uint8Array, options: OptionsLecture = {}, toutes = false,
+): Promise<Apercu> {
+  const limite = toutes ? Infinity : LIMITES.apercu;
   const format = identifierFormat(nom, octets);
 
   if (format === "csv") {
     const encodage = options.encodage ?? detecterEncodage(octets);
     const texte = decoder(octets, encodage);
     const separateur = options.separateur ?? detecterSeparateur(texte);
-    const resultat = analyserTableau(decouperCsv(texte, separateur, LIMITES.lignes + 2));
+    const resultat = analyserTableau(decouperCsv(texte, separateur, LIMITES.lignes + 2), limite);
     // « Ã© » à la place de « é » : signe d'un encodage mal choisi.
     if (/Ã[\u0080-¿]|â‚¬/.test(texte.slice(0, 200_000))) {
       resultat.avertissements.push({ code: "caracteres_suspects" });
@@ -85,7 +92,7 @@ export async function construireApercu(nom: string, octets: Uint8Array, options:
     // Par défaut, la première feuille qui contient des données.
     feuille = feuilles.find((f) => f.lignes.length >= 2) ?? feuilles[0];
   }
-  const resultat = analyserTableau(feuille.lignes);
+  const resultat = analyserTableau(feuille.lignes, limite);
   if (feuille.zonesFusionnees) resultat.avertissements.push({ code: "zones_fusionnees", nombre: feuille.zonesFusionnees });
   if (feuille.formulesSansValeur) resultat.avertissements.push({ code: "formules_sans_valeur", nombre: feuille.formulesSansValeur });
   return { format, feuilles: feuilles.map((f) => f.nom), feuille: feuille.nom, ...resultat };
