@@ -1,0 +1,12 @@
+<!--
+  Modèle de l'e-mail « Confirm signup » du projet Supabase EN LIGNE
+  (Authentication > Emails > Templates > Confirm signup).
+  Sujet : Confirmez votre adresse e-mail – Ventes Pilot IA
+  Le lien passe par /auth/confirmer avec un jeton : il fonctionne même
+  s'il est ouvert sur un autre appareil que celui de l'inscription.
+-->
+<h2>Bienvenue sur Ventes Pilot IA</h2>
+<p>Bonjour,</p>
+<p>Pour activer votre compte, confirmez votre adresse e-mail :</p>
+<p><a href="{{ .SiteURL }}/auth/confirmer?token_hash={{ .TokenHash }}&type=email">Confirmer mon adresse</a></p>
+<p>Ce lien est valable une heure. Si vous n'êtes pas à l'origine de cette inscription, ignorez ce message.</p>

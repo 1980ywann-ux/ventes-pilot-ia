@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { adresseDuSite } from "@/lib/site";
 import { clientSupabase } from "@/lib/supabase/serveur";
 
 function lireIdentifiants(formulaire: FormData) {
@@ -22,7 +23,8 @@ export async function seConnecter(formulaire: FormData) {
 
 export async function sInscrire(formulaire: FormData) {
   const { email, motDePasse } = lireIdentifiants(formulaire);
-  const origine = (await headers()).get("origin");
+  // Adresse où renvoie le lien de confirmation (autorisée côté Supabase).
+  const origine = adresseDuSite((await headers()).get("origin") ?? "");
   const supabase = await clientSupabase();
   const { error } = await supabase.auth.signUp({
     email,
